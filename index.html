@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>法定相続情報図 入力フォーム（GitHub Pages）</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; margin: 24px; }
+    h1 { margin-bottom: 6px; }
+    .note { color:#555; margin-bottom: 16px; }
+    label { display:block; margin-top: 12px; font-weight: 600; }
+    input, textarea { width: 100%; max-width: 720px; padding: 8px; }
+    textarea { height: 90px; }
+    button { margin-top: 16px; padding: 10px 16px; font-size: 16px; }
+    .msg { margin-top: 12px; color:#0a0; }
+    .err { margin-top: 12px; color:#c00; white-space: pre-wrap; }
+    .row { display:flex; gap:16px; flex-wrap:wrap; }
+    .row > div { flex:1 1 340px; }
+  </style>
+</head>
+<body>
+  <h1>法定相続情報図 入力フォーム</h1>
+  <div class="note">入力内容はブラウザ内で処理され、サーバへ送信されません。</div>
+
+  <div class="row">
+    <div>
+      <label>被相続人（氏名）<input id="hiSonzokunin" required /></label>
+      <label>最後の住所<input id="saigoNoJusho" /></label>
+      <label>最後の本籍<input id="saigoNoHonseki" /></label>
+      <label>被相続人の出生日（YYYY-MM-DD）<input id="birthHeir" /></label>
+      <label>被相続人の死亡日（YYYY-MM-DD）<input id="deathHeir" /></label>
+    </div>
+    <div>
+      <label>申出人（氏名）<input id="moshideNin" /></label>
+      <label>申出人の住所<textarea id="moshideNinAddress"></textarea></label>
+      <label>作成日（YYYY-MM-DD）<input id="sakuseibi" /></label>
+      <label>作成者<input id="sakuseisha" /></label>
+    </div>
+  </div>
+
+  <button id="make">Excelを作成してダウンロード</button>
+  <div id="msg" class="msg"></div>
+  <div id="err" class="err"></div>
+
+  <!-- SheetJS（CDN）: ローカルに置く場合は js/xlsx.full.min.js を参照 -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.20.2/dist/xlsx.full.min.js" integrity="sha256-Va1mHcQkFf3mUyskzFDkXwqE1m/yo4qW83XGNgq7bJs=" crossorigin="anonymous"></script>
+  <script>
+    // ==== 設定ここから ====
+    const TEMPLATE_PATH = "assets/template.xlsx";
+    // テンプレート上のセル割付（必要に応じて変更してください）
+    const CELL_MAP = {
+      hiSonzokunin:    "C5",
+      saigoNoJusho:    "C6",
+      saigoNoHonseki:  "C7",
+      birthHeir:       "C8",
+      deathHeir:       "C9",
+      moshideNin:      "C15",
+      moshideNinAddress:"C16",
+      sakuseibi:       "G2",
+      sakuseisha:      "G3"
+    };
+    const SHEET_NAME = null; // テンプレが単一シートなら null（先頭シート）。名前があるなら "Sheet1" 等を指定。
+    // ==== 設定ここまで ====
+
+    const $ = (id)=>document.getElementById(id);
+
+    async function loadTemplate() {
+      const res = await fetch(TEMPLATE_PATH);
+      if (!res.ok) throw new Error("テンプレートの取得に失敗: " + res.status);
+      const ab = await res.arrayBuffer();
+      return XLSX.read(ab, { type: "array" });
+    }
+
+    function setCell(ws, addr, value) {
+      if (!addr) return;
+      const cell = XLSX.utils.encode_cell(XLSX.utils.decode_cell(addr));
+      ws[cell] = ws[cell] || {};
+      ws[cell].v = value ?? "";
+      // 文字列型を明示
+      ws[cell].t = "s";
+    }
+
+    function getFirstSheet(wb) {
+      if (SHEET_NAME && wb.Sheets[SHEET_NAME]) return wb.Sheets[SHEET_NAME];
+      const firstName = wb.SheetNames[0];
+      return wb.Sheets[firstName];
+    }
+
+    function yyyymmdd() {
+      const d = new Date();
+      const z = (n)=>n.toString().padStart(2,"0");
+      return `${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}`;
+    }
+
+    $("make").addEventListener("click", async () => {
+      $("msg").textContent = "";
+      $("err").textContent = "";
+      try {
+        // 入力取得
+        const payload = {
+          hiSonzokunin: $("hiSonzokunin").value.trim(),
+          saigoNoJusho: $("saigoNoJusho").value.trim(),
+          saigoNoHonseki: $("saigoNoHonseki").value.trim(),
+          birthHeir: $("birthHeir").value.trim(),
+          deathHeir: $("deathHeir").value.trim(),
+          moshideNin: $("moshideNin").value.trim(),
+          moshideNinAddress: $("moshideNinAddress").value.trim(),
+          sakuseibi: $("sakuseibi").value.trim(),
+          sakuseisha: $("sakuseisha").value.trim()
+        };
+        if (!payload.hiSonzokunin) {
+          $("err").textContent = "被相続人（氏名）は必須です。";
+          return;
+        }
+
+        $("msg").textContent = "テンプレートを読み込み中…";
+        const wb = await loadTemplate();
+        const ws = getFirstSheet(wb);
+
+        // セルへ流し込み
+        Object.entries(CELL_MAP).forEach(([key, cellAddr]) => {
+          setCell(ws, cellAddr, payload[key] || "");
+        });
+
+        $("msg").textContent = "Excel を作成中…";
+        const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+        const blob = new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+
+        const a = document.createElement("a");
+        const url = URL.createObjectURL(blob);
+        a.href = url;
+        const fn = `法定相続情報図_${payload.hiSonzokunin}_${yyyymmdd()}.xlsx`;
+        a.download = fn;
+        a.click();
+        URL.revokeObjectURL(url);
+        $("msg").textContent = "ダウンロードを開始しました。";
+      } catch (e) {
+        console.error(e);
+        $("err").textContent = "エラー: " + (e?.message || e);
+      }
+    });
+  </script>
+</body>
+</html>
+``
